@@ -446,15 +446,24 @@ function wireUpload() {
     const head = `<strong>${esc(item.file.name)}</strong>`;
     if (item.error) return `<div class="file">${head}<p class="message">${esc(item.error)}</p></div>`;
     if (!item.book) return `<div class="file">${head}<p class="sub">Reading…</p></div>`;
-    const { lines, notes, dataMonth } = item.book;
+    const { lines, notes, dataMonth, savedInExcel } = item.book;
     const closed = lines.filter((l) => l.reason !== "Open PO");
     const t = closed.reduce((a, l) => ({ po: a.po + l.po_qty, supplied: a.supplied + l.supplied_qty }), { po: 0, supplied: 0 });
     const before = uploadFor(item.month || "none");
     const fresh = [...item.customers.values()].filter((c) => !c.known);
+    // Two copies of a month often share a name, so say how recent this one is and whether it brings anything new.
+    const dates = lines.map((l) => l.appointment_date).filter((d) => d?.startsWith(item.month)).sort();
+    const all = lines.reduce((a, l) => ({ po: a.po + l.po_qty, supplied: a.supplied + l.supplied_qty }), { po: 0, supplied: 0 });
+    const same = before && !item.status && before.line_count === lines.length && Number(before.po_units) === all.po && Number(before.supplied_units) === all.supplied;
+    const older = before && !same && !item.status && lines.length < before.line_count;
+    const about = [savedInExcel && `Last saved in Excel ${stamp(savedInExcel)}`, dates.length && `appointments from ${day(dates[0])} to ${day(dates.at(-1))}`].filter(Boolean).join(", ");
     return `<div class="file">
       <div class="row">${head}<label>Month <input type="month" data-month="${i}" value="${item.month ?? ""}" ${item.saved || busy ? "disabled" : ""}></label></div>
       <p>${num(lines.length)} PO lines. SAMBC ${pct(fig.percent(t))}: ${num(t.supplied)} of ${num(t.po)} units supplied, plus ${num(lines.length - closed.length)} open PO lines.</p>
+      ${about ? `<p class="sub">${about}.</p>` : ""}
       ${item.saved ? '<p class="good">Saved</p>' : `
+        ${same ? `<p class="message">This has the same lines and totals as the ${monthName(item.month)} already saved. If you expected new figures, this is an old copy of the file.</p>` : ""}
+        ${older ? `<p class="watch">This has fewer lines than the ${monthName(item.month)} already saved (${num(before.line_count)}). Check that it is the latest file.</p>` : ""}
         ${!item.month ? '<p class="message">Choose the month for this file.</p>' : clash(item) ? `<p class="message">Two files are set to ${monthName(item.month)}. Change the month of one of them.</p>` : ""}
         ${item.month && dataMonth && dataMonth !== item.month ? `<p class="watch">Most appointment dates in this file are in ${monthName(dataMonth)}. Check the month.</p>` : ""}
         ${before && !item.status ? `<p class="sub">Replaces ${monthName(item.month)} from ${stamp(before.uploaded_at)} (${num(before.line_count)} lines).</p>` : ""}

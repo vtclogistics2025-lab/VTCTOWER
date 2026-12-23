@@ -111,7 +111,7 @@ function findTable(XLSX, bytes) {
     if (!cells?.length || !sheet["!ref"]) continue;
     // Formatting can stretch a sheet to a million empty rows. Stop at the last row that has a value.
     const range = XLSX.utils.decode_range(sheet["!ref"]);
-    range.e.r = Math.min(range.e.r, cells.length - 1);
+    range.e.r = cells.length - 1; // also covers rows added below a range that Excel left out of date
     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null, range });
     const headerAt = rows.slice(0, 20).findIndex((r) => {
       const heads = r.map(key);
@@ -125,6 +125,7 @@ function findTable(XLSX, bytes) {
 // Reads one month's file. A bad row never stops the file: it is repaired or left out, and listed in `notes`.
 export function readWorkbook(XLSX, bytes, fileName = "") {
   const { rows, headerAt, firstRow } = findTable(XLSX, bytes);
+  const modified = XLSX.read(bytes, { bookProps: true }).Props?.ModifiedDate;
   const heads = rows[headerAt].map(key);
   const at = {};
   for (const [field, options] of Object.entries(COLUMNS)) {
@@ -212,6 +213,7 @@ export function readWorkbook(XLSX, bytes, fileName = "") {
   const nameMonth = monthFromName(fileName, dataMonth);
   return {
     lines, notes, dataMonth, month: nameMonth ?? dataMonth,
+    savedInExcel: modified ? new Date(modified).toISOString() : null,
     customers: [...new Set(lines.map((l) => l.customer))],
   };
 }
