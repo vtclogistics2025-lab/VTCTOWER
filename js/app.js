@@ -641,7 +641,7 @@ async function render() {
   const upload = isData && params.month ? uploadFor(params.month) : null;
   document.title = `${page.nav} · VTC Control Tower`;
   app.innerHTML = `
-    <header class="top"><div><h1>${esc(page.title)}</h1><div class="sub">VTC DADRI CONTROL TOWER</div></div>
+    <header class="top"><div><h1>${esc(page.title)}</h1><div class="sub">VTC CONTROL TOWER</div></div>
       ${upload ? `<div><span class="live">● LIVE OPERATION STATUS | ${monthName(params.month).toUpperCase()}</span><div class="sub">Updated ${new Date(upload.uploaded_at).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" })}</div></div>` : ""}</header>
     <nav aria-label="Pages">${Object.entries(tabs).map(([k, p]) => `<a href="${link(k, k in PAGES ? { month: params.month } : {})}" ${k === name ? 'aria-current="page"' : ""}>${p.nav}</a>`).join("")}<span class="gap"></span><button class="quiet" id="tv">TV mode</button><button class="quiet" id="signout">Sign out</button></nav>
     ${isData && params.month ? ticker(params.month) : ""}
