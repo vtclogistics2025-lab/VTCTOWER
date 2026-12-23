@@ -69,23 +69,24 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 
 const key = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 const text = (v) => {
-  const s = String(v ?? "").trim().replace(/\s+/g, " ");
+  const s = String(v ?? "").replace(/[\u0000-\u001f\s]+/g, " ").trim();
   return s === "0" || s.startsWith("#") ? "" : s;
 };
 // "Skin care" and "Skin Care" are the same category in the workbook.
 const label = (v) => (key(v) === "skin care" ? "Skin Care" : text(v));
 
+// Returns null for anything that isn't a real date between 2000 and 2099, because the database would refuse it.
 function isoDate(v) {
-  if (typeof v === "number" && v > 0) {
-    return new Date((Math.floor(v) - 25569) * 86400000).toISOString().slice(0, 10);
-  }
   const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(String(v ?? "").trim());
-  return m && m[2] >= 1 && m[2] <= 12 && m[1] >= 1 && m[1] <= 31
-    ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : null;
+  const time = typeof v === "number" ? (Math.floor(v) - 25569) * 86400000
+    : m ? Date.UTC(m[3], m[2] - 1, m[1]) : NaN;
+  if (!(time >= Date.UTC(2000, 0, 1) && time < Date.UTC(2100, 0, 1))) return null;
+  const date = new Date(time);
+  return m && date.getUTCDate() !== Number(m[1]) ? null : date.toISOString().slice(0, 10);
 }
 function wholeNumber(v) {
   const n = typeof v === "string" ? Number(v.replace(/,/g, "").trim() || NaN) : Number(v ?? NaN);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+  return Number.isFinite(n) && n >= 0 && n < 1e9 ? Math.round(n) : null;
 }
 
 // "MR+ECOM Oct  .2026.xlsx" -> 2026-10. Without a year in the name, the year of the dates is used.
@@ -204,7 +205,7 @@ export function readWorkbook(XLSX, bytes, fileName = "") {
       po_date: isoDate(get(r, "po_date")), expiry_date: isoDate(get(r, "expiry_date")), appointment_date,
       category: label(get(r, "category")) || label(get(r, "category_alt")), brand: label(get(r, "brand")),
       sku, pcode, article_number, description: text(get(r, "description")),
-      po_qty, supplied_qty, rate: Number.isFinite(rate) ? Math.round(rate * 100) / 100 : null, reason,
+      po_qty, supplied_qty, rate: Number.isFinite(rate) && Math.abs(rate) < 1e9 ? Math.round(rate * 100) / 100 : null, reason,
     });
   });
   if (!lines.length) throw new Error("The PO sheet has headings but no PO lines.");

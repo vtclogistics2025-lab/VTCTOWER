@@ -1,9 +1,24 @@
-import { SUPABASE_URL, SUPABASE_KEY, TV_SECONDS, TARGET, WATCH } from "./config.js";
-import * as fig from "./figures.js";
-import { matchCustomer, pack } from "./workbook.js";
+import { SUPABASE_URL, SUPABASE_KEY, TV_SECONDS, TARGET, WATCH } from "./config.js?v=dev";
+import * as fig from "./figures.js?v=dev";
+import { matchCustomer, pack } from "./workbook.js?v=dev";
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const app = document.getElementById("app");
+
+// Browsers keep the site's files for 10 minutes. publish.sh stamps every file address with a version,
+// and this moves an open page to the newest one.
+const VERSION = new URL(import.meta.url).searchParams.get("v");
+async function useNewestVersion() {
+  if (VERSION === "dev") return;
+  try {
+    const { version } = await (await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" })).json();
+    if (version !== VERSION && new URLSearchParams(location.search).get("v") !== version) {
+      location.replace(`${location.pathname}?v=${version}${location.hash}`);
+    }
+  } catch (e) {
+    console.error(e); // offline: keep working with this version
+  }
+}
 
 const PAGES = {
   channels: { title: "Channel wise MR & E-com SAMBC %", nav: "Channels", draw: channelsPage },
@@ -277,7 +292,7 @@ function noteList(notes) {
 
 function readInBackground(file) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker("js/reader.js");
+    const worker = new Worker("js/reader.js?v=dev");
     const done = (act, value) => { worker.terminate(); act(value); };
     worker.onmessage = ({ data }) => (data.error ? done(reject, new Error(data.error)) : done(resolve, data.book));
     worker.onerror = () => done(reject, new Error("This file could not be read."));
@@ -558,6 +573,7 @@ function startTv() {
     if (ticks < TV_SECONDS) return;
     ticks = 0;
     i = (i + 1) % order.length;
+    if (i === 0) await useNewestVersion();
     if (i === 0) await loadData().catch(console.error); // keep showing the last figures if the network drops
     go();
   }, 1000);
@@ -655,4 +671,5 @@ db.auth.onAuthStateChange((event) => {
   if (event === "SIGNED_OUT") { role = null; facts = []; uploads = []; forgetFigures(); stopTv(); setTimeout(signInPage, 0, false); }
   if (event === "SIGNED_IN" && !role) setTimeout(start, 0);
 });
+useNewestVersion();
 start();
