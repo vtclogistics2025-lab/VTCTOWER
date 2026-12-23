@@ -303,10 +303,13 @@ function wireUpload() {
       p_file_name: parsed.fileName,
       p_customers: parsed.fresh.map((c, i) => ({ name: c, display_name: c, channel: form[`new${i}`].value })),
       p_lines: parsed.lines,
-    });
+    }).abortSignal(AbortSignal.timeout(45000));
     if (error) {
       button.disabled = false;
-      return say(`Not saved: ${error.message}`);
+      // Saving replaces the whole month in one step, so trying again is always safe.
+      return say(/abort|timed? ?out|fetch/i.test(error.message)
+        ? "The save did not finish. Check the connection and press Save again."
+        : `Not saved: ${error.message}`);
     }
     await loadData();
     location.hash = link("channels", { month });
