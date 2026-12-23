@@ -641,15 +641,17 @@ async function render() {
   const tabs = role === "admin" ? { ...PAGES, ...ADMIN_PAGES } : PAGES;
   const upload = isData && params.month ? uploadFor(params.month) : null;
   document.title = `${page.nav} · VTC Control Tower`;
-  app.innerHTML = `
+  tv.keepFocus(() => {
+    app.innerHTML = `
     <header class="top"><div><h1>${esc(page.title)}</h1><div class="sub">VTC CONTROL TOWER</div></div>
       ${upload ? `<div><span class="live">● LIVE OPERATION STATUS | ${monthName(params.month).toUpperCase()}</span><div class="sub">Updated ${fig.indiaTime(upload.uploaded_at, { day: "2-digit", month: "2-digit", year: "numeric" })}</div></div>` : ""}</header>
     <nav aria-label="Pages">${Object.entries(tabs).map(([k, p]) => `<a href="${link(k, k in PAGES ? { month: params.month } : {})}" ${k === name ? 'aria-current="page"' : ""}>${p.nav}</a>`).join("")}<span class="gap"></span><button class="quiet" id="tv">TV mode</button><button class="quiet" id="signout">Sign out</button></nav>
     ${isData && params.month ? ticker(params.month) : ""}
     <main>${body}</main>
     ${upload ? `<footer>SAMBC % and CFR % are units supplied ÷ PO units, without open POs. Source: ${esc(upload.file_name)}.</footer>` : ""}`;
+  });
 
-  document.getElementById("tv").addEventListener("click", () => tv.start(name));
+  document.getElementById("tv").addEventListener("click", () => { tv.start(); tv.fullScreen(); });
   document.getElementById("signout").addEventListener("click", () => db.auth.signOut());
   for (const select of app.querySelectorAll("select[data-param]")) {
     select.addEventListener("change", () => {
@@ -674,13 +676,10 @@ function showError(e) {
 }
 
 tv.setup({
-  show(name, params) {
-    history.replaceState(null, "", link(name, params));
-    return render();
-  },
+  draw: () => render(),
   async refresh() {
     await useNewestVersion();
-    await loadData().catch(console.error); // keep showing the last figures if the network drops
+    await loadData().then(render).catch(console.error); // keep showing the last figures if the network drops
   },
 });
 
@@ -754,7 +753,7 @@ async function start() {
     role = data.role;
     await loadData();
     await render();
-    if (tv.wanted()) tv.start(route().name);
+    if (tv.wanted()) tv.start();
   } catch (e) {
     showError(e);
   }

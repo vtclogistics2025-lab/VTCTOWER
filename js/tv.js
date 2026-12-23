@@ -1,144 +1,135 @@
-// TV mode: one table at a time, as large as the screen allows, turning by itself. Long lists turn page by page.
-import { TV_SECONDS, TARGET, WATCH } from "./config.js";
+// TV view: the panel with large text, one table at a time, sized to the screen. Nothing moves by itself:
+// the menu changes the page, and Next and Previous go through the tables and rows of a page.
+import { TARGET, WATCH } from "./config.js";
 import { indiaTime } from "./figures.js";
 
-// `card` picks one table of a page that has several, and `above` keeps the tables before it on screen too.
-// `pages` limits how much of a long list is shown.
-const SLIDES = [
-  { name: "channels" },
-  { name: "months", params: { rows: "channel" }, card: 1, above: true },
-  { name: "months", params: { rows: "category" }, card: 1 },
-  { name: "report" },
-  { name: "report", card: 1 },
-  { name: "report", card: 2 },
-  { name: "accounts" },
-  { name: "categories", pages: 2 },
-  { name: "reasons" },
-  { name: "open", pages: 2 },
-];
+const REFRESH_MINUTES = 10;
 const REASONS_SHOWN = 8; // styles.css hides the reason columns after these
 const LARGEST = 1.8; // rem
-const SMALLEST = 1; // below this a list is split into pages instead
+const SMALLEST = 1; // below this a list is split into parts instead
 const NARROWEST = 0.6; // for tables that are too wide
 
 const root = document.documentElement;
 const app = document.getElementById("app");
-let show; // draws a page: show(name, params)
-let refresh; // loads new figures, called once a round
+let draw; // draws the page in the address
+let refresh; // loads new figures and draws them
 let on = false;
-let slide = 0;
-let part = 0;
+let page = ""; // the page on screen
+let table = 0; // which of its tables
+let tables = 0;
+let part = 0; // which rows of that table
 let parts = [];
 let showPart = () => {}; // set by layout() for the table on screen
-let timer = null;
 let clock = null;
+let refreshing = null;
 let bar = null;
 let wakeLock = null;
 
 export function setup(options) {
-  ({ show, refresh } = options);
+  ({ draw, refresh } = options);
 }
-// Remembered for this tab, so a reload for a new version stays in TV mode. Opening the panel with ?tv starts it too.
+// Remembered for this tab, so a reload for a new version stays in the TV view. Opening the panel with ?tv starts it too.
 if (new URLSearchParams(location.search).has("tv")) sessionStorage.setItem("tv", "1");
 export const wanted = () => sessionStorage.getItem("tv") === "1";
 
-export function start(startPage) {
+export function start() {
   if (on) return;
   on = true;
   sessionStorage.setItem("tv", "1");
   root.classList.add("tv");
-  fullScreen();
   keepAwake();
   bar = document.createElement("div");
   bar.className = "tvbar";
-  bar.innerHTML = `<i></i><span class="keys"><b class="good">● ${TARGET}% and above</b><b class="watch">● ${WATCH} to ${TARGET}%</b><b class="bad">● Below ${WATCH}%</b></span>
-    <button class="quiet">Exit TV mode</button><span class="place"></span><time></time>`;
-  bar.querySelector("button").addEventListener("click", stop);
+  bar.innerHTML = `<span class="keys"><b class="good">● ${TARGET}% and above</b><b class="watch">● ${WATCH} to ${TARGET}%</b><b class="bad">● Below ${WATCH}%</b></span>
+    <time></time><button class="quiet" data-tv="exit">Normal view</button><span class="place"></span><button data-tv="back">◀ Previous</button><button data-tv="next">Next ▶</button>`;
+  bar.querySelector("[data-tv=exit]").addEventListener("click", stop);
+  bar.querySelector("[data-tv=back]").addEventListener("click", () => move(-1));
+  bar.querySelector("[data-tv=next]").addEventListener("click", () => move(1));
   document.body.appendChild(bar);
   const tell = () => {
     bar.querySelector("time").textContent = indiaTime(new Date(), { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
   };
   tell();
   clock = setInterval(tell, 5000);
-  open(Math.max(0, SLIDES.findIndex((s) => s.name === startPage)));
+  refreshing = setInterval(refresh, REFRESH_MINUTES * 60000);
+  page = "";
+  layout();
 }
 
 export function stop() {
   if (!on) return;
   on = false;
   sessionStorage.removeItem("tv");
-  clearTimeout(timer);
   clearInterval(clock);
-  bar.remove();
+  clearInterval(refreshing);
+  bar.parentNode.removeChild(bar);
   root.classList.remove("tv");
+  root.style.fontSize = "";
   wakeLock?.release().catch(() => {});
   wakeLock = null;
-  root.style.fontSize = "";
   if (isFull()) (document.exitFullscreen ?? document.webkitExitFullscreen).call(document);
   if (new URLSearchParams(location.search).has("tv")) history.replaceState(null, "", location.pathname + location.hash);
-  show(SLIDES[slide].name, SLIDES[slide].params);
+  draw();
 }
 
-async function open(index) {
-  slide = (index + SLIDES.length) % SLIDES.length;
-  part = 0;
-  wait(); // set first, so a page that fails to load is still followed by the next one
-  await show(SLIDES[slide].name, SLIDES[slide].params);
-}
-function wait() {
-  clearTimeout(timer);
-  timer = setTimeout(next, TV_SECONDS * 1000);
-  const line = bar.querySelector("i");
-  line.style.animation = "none";
-  void line.offsetWidth; // restarts the animation
-  line.style.animation = `tvtime ${TV_SECONDS}s linear forwards`;
-}
-async function next() {
-  if (part + 1 < parts.length) {
-    part++;
-    showPart();
-    return wait();
+function move(step) {
+  if (part + step >= 0 && part + step < parts.length) {
+    part += step;
+    return showPart();
   }
-  if (slide === SLIDES.length - 1) await refresh();
-  if (on) open(slide + 1);
+  if (table + step < 0 || table + step >= tables) return;
+  table += step;
+  part = 0;
+  layout();
 }
 
 // Called after a page is drawn: keeps one table and fits it to the screen.
 export function layout() {
   if (!on) return;
   root.style.fontSize = `${Math.min(innerHeight * 0.0225, innerWidth * 0.0127)}px`; // Full HD and 4K look the same
+  const name = location.hash.replace(/^#\/?/, "").split("?")[0];
+  if (name !== page) {
+    page = name;
+    table = 0;
+    part = 0;
+  }
   parts = [];
-  bar.querySelector(".place").textContent = `${slide + 1} / ${SLIDES.length}`;
-  const cards = [...app.querySelectorAll(".card")].filter((c) => c.querySelector("table"));
-  const at = SLIDES[slide].card ?? 0;
-  const card = cards[at];
+  // The overview at the top of "All months" is short, so it stays above the table below it.
+  const all = [...app.querySelectorAll(".card")].filter((c) => c.querySelector("table"));
+  const cards = page === "months" ? all.slice(1) : all;
+  tables = cards.length;
+  table = Math.min(table, Math.max(0, tables - 1));
+  const card = cards[table];
+  showPlace();
   if (!card) return;
-  cards.forEach((c, i) => { c.hidden = SLIDES[slide].above ? i > at : i !== at; });
-  card.classList.add("slide");
+  for (const c of cards) {
+    c.hidden = c !== card;
+    c.classList.toggle("slide", c === card);
+  }
   const box = card.querySelector(".scroll");
-  const table = card.querySelector("table");
-  const rows = [...table.tBodies[0].rows].filter((r) => !r.classList.contains("total"));
+  const grid = card.querySelector("table");
+  const rows = [...grid.tBodies[0].rows].filter((r) => !r.classList.contains("total"));
   for (const r of rows) r.hidden = false;
-  table.style.height = "";
+  grid.style.height = "";
 
-  if (!card.querySelector(".count")) card.querySelector(".row").insertAdjacentHTML("beforeend", '<span class="count sub"></span>');
+  if (grid.classList.contains("tight") && grid.tHead.rows[0].cells.length > REASONS_SHOWN + 2 && !card.querySelector(".count")) {
+    card.querySelector("h2").insertAdjacentHTML("beforeend", ` <span class="count sub">${REASONS_SHOWN} biggest reasons</span>`);
+  }
   let size = LARGEST;
-  const apply = () => { table.style.fontSize = `${size}rem`; };
-  const tall = () => table.offsetHeight > box.clientHeight;
-  const wide = () => table.offsetWidth > box.clientWidth;
+  const apply = () => { grid.style.fontSize = `${size}rem`; };
+  const tall = () => grid.offsetHeight > box.clientHeight;
+  const wide = () => grid.offsetWidth > box.clientWidth;
   apply();
   while ((tall() || wide()) && size > SMALLEST) { size -= 0.04; apply(); }
   while (wide() && size > NARROWEST) { size -= 0.04; apply(); }
 
   if (tall()) {
     const tallest = Math.max(...rows.map((r) => r.offsetHeight));
-    const fixed = table.offsetHeight - rows.reduce((n, r) => n + r.offsetHeight, 0);
+    const fixed = grid.offsetHeight - rows.reduce((n, r) => n + r.offsetHeight, 0);
     const fit = Math.max(1, Math.floor((box.clientHeight - fixed) / tallest));
-    // Even parts, unless only the start of the list is shown.
     const count = Math.ceil(rows.length / fit);
-    const most = SLIDES[slide].pages ?? 9;
-    const each = count > most ? fit : Math.ceil(rows.length / count);
-    for (let i = 0; i < rows.length && parts.length < most; i += each) parts.push(rows.slice(i, i + each));
+    const each = Math.ceil(rows.length / count);
+    for (let i = 0; i < rows.length; i += each) parts.push(rows.slice(i, i + each));
     // Each part has fewer rows, so the text can grow again. Every part gets the same size.
     const fits = () => parts.every((p) => {
       for (const r of rows) r.hidden = !p.includes(r);
@@ -150,28 +141,34 @@ export function layout() {
     parts = [rows];
   }
   part = Math.min(part, parts.length - 1);
-
-  function showCount() {
-    const notes = [];
-    if (parts[part].length < rows.length) {
-      const from = rows.indexOf(parts[part][0]) + 1;
-      notes.push(`Rows ${from} to ${from + parts[part].length - 1} of ${rows.length}`);
-    }
-    if (table.classList.contains("tight") && table.tHead.rows[0].cells.length > REASONS_SHOWN + 2) notes.push(`${REASONS_SHOWN} biggest reasons`);
-    card.querySelector(".count").textContent = notes.join(" · ");
-  }
   showPart = () => {
     const now = new Set(parts[part]);
     for (const r of rows) r.hidden = !now.has(r);
-    table.style.height = `${box.clientHeight}px`;
-    showCount();
+    grid.style.height = `${box.clientHeight}px`;
+    showPlace(rows);
   };
   showPart();
 }
 
+function showPlace(rows = []) {
+  const more = tables > 1 || parts.length > 1;
+  const place = [];
+  if (tables > 1) place.push(`Table ${table + 1} of ${tables}`);
+  if (parts.length > 1) {
+    const from = rows.indexOf(parts[part][0]) + 1;
+    place.push(`Rows ${from} to ${from + parts[part].length - 1} of ${rows.length}`);
+  }
+  bar.querySelector(".place").textContent = place.join(" · ");
+  const back = bar.querySelector("[data-tv=back]");
+  const next = bar.querySelector("[data-tv=next]");
+  back.hidden = next.hidden = !more;
+  back.disabled = table === 0 && part === 0;
+  next.disabled = table >= tables - 1 && part >= parts.length - 1;
+}
+
 const isFull = () => Boolean(document.fullscreenElement ?? document.webkitFullscreenElement);
-function fullScreen() {
-  // Refused after a reload, until someone clicks. Older browsers return nothing instead of a promise.
+export function fullScreen() {
+  // Older browsers return nothing instead of a promise.
   (root.requestFullscreen ?? root.webkitRequestFullscreen)?.call(root)?.catch(() => {});
 }
 async function keepAwake() {
@@ -197,19 +194,33 @@ window.addEventListener("resize", () => {
 });
 document.addEventListener("visibilitychange", () => { if (on && !document.hidden) keepAwake(); });
 for (const name of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(name, () => { if (!isFull()) stop(); });
-document.addEventListener("click", (e) => {
-  if (on && !isFull() && !e.target.closest("button")) fullScreen();
-});
+
+// Remotes without a pointer send arrow keys: left and right go through the menu, filters and buttons,
+// up goes to the menu, down to the buttons, and OK presses. A focused filter keeps up and down for its own list.
 document.addEventListener("keydown", (e) => {
   if (!on) return;
-  if (e.key === "Escape") stop();
-  if (e.key === "ArrowRight") next();
-  if (e.key === "ArrowLeft") open(slide - 1);
+  if (e.key === "Escape") return stop();
+  const now = document.activeElement;
+  const stops = [...document.querySelectorAll("nav a, .filters select, .tvbar button")].filter((x) => x.offsetWidth && !x.disabled);
+  const at = stops.indexOf(now);
+  const code = e.keyCode; // old TV browsers name the keys differently
+  let to = null;
+  if (code === 37) to = stops[at < 0 ? 0 : Math.max(0, at - 1)];
+  if (code === 39) to = stops[at < 0 ? 0 : Math.min(stops.length - 1, at + 1)];
+  if (now.tagName !== "SELECT") {
+    if (code === 38) to = app.querySelector("nav a[aria-current]");
+    if (code === 40) to = [...bar.querySelectorAll("button")].reverse().find((x) => x.offsetWidth && !x.disabled);
+  }
+  if (!to) return;
+  e.preventDefault();
+  to.focus();
 });
-let pointer = null;
-document.addEventListener("mousemove", () => {
-  if (!on) return;
-  root.classList.add("awake");
-  clearTimeout(pointer);
-  pointer = setTimeout(() => root.classList.remove("awake"), 4000);
-});
+// Drawing a page replaces the menu, so the remote's place in it is put back.
+export function keepFocus(drawPage) {
+  const now = document.activeElement;
+  const inMenu = on && app.contains(now) && now.tagName === "A";
+  const filter = on && now.dataset ? now.dataset.param : null;
+  drawPage();
+  if (inMenu) app.querySelector("nav a[aria-current]")?.focus();
+  if (filter) app.querySelector(`select[data-param="${filter}"]`)?.focus();
+}
