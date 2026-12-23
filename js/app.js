@@ -298,16 +298,24 @@ function wireUpload() {
     const month = form.month.value;
     button.disabled = true;
     say("Saving…", true);
-    const { error } = await db.rpc("replace_month", {
+    const body = {
       p_month: `${month}-01`,
       p_file_name: parsed.fileName,
       p_customers: parsed.fresh.map((c, i) => ({ name: c, display_name: c, channel: form[`new${i}`].value })),
       p_lines: parsed.lines,
-    }).abortSignal(AbortSignal.timeout(45000));
+    };
+    // The file is about 2 MB, and a stalled connection gives no error. Saving replaces the whole month
+    // in one step, so sending it a second time is safe.
+    const stalled = (e) => /abort|timed? ?out|fetch/i.test(e?.message ?? "");
+    const save = (seconds) => db.rpc("replace_month", body).abortSignal(AbortSignal.timeout(seconds * 1000));
+    let { error } = await save(30);
+    if (stalled(error)) {
+      say("The connection stalled. Trying again…", true);
+      ({ error } = await save(60));
+    }
     if (error) {
       button.disabled = false;
-      // Saving replaces the whole month in one step, so trying again is always safe.
-      return say(/abort|timed? ?out|fetch/i.test(error.message)
+      return say(stalled(error)
         ? "The save did not finish. Check the connection and press Save again."
         : `Not saved: ${error.message}`);
     }
