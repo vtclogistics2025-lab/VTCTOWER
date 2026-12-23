@@ -28,3 +28,7 @@ MR and e-com fill rate panel: a static site on GitHub Pages, with Supabase for s
 | `supabase/functions/team/` | Creates and removes sign-ins |
 
 There is no build step. To run it locally: `python3 -m http.server`.
+
+## Publishing
+
+GitHub Pages serves the `gh-pages` branch. After changing `main`, publish with `git push origin main:gh-pages`.
