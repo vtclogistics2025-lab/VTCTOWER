@@ -22,6 +22,8 @@ const REASONS = {
   "not showing in order pad": "SKU Not Available in Order Pad",
   oos: "Out of Stock at P&G",
   "store not received": "Stock Not Received at Store",
+  "customer not received": "Stock Not Received at Store",
+  "dimand spike": "Demand Spike",
 };
 
 // The first five are needed for the figures. The rest may be missing from a month's file.
@@ -32,6 +34,7 @@ const COLUMNS = {
   po_qty: ["po qty", "po quantity"],
   supplied_qty: ["qty supplied", "supplied qty", "supply qty"],
   reason: ["remarks", "final remarks"],
+  final_reason: ["final remarks"],
   branch: ["branch name"],
   po_line: ["polinenumber", "po line number"],
   po_date: ["po date"],
@@ -52,7 +55,8 @@ const CUSTOMER_HINTS = [
   [/blink/i, "Blinkit", "Q-Com"],
   [/zepto|kiranakart/i, "Zepto", "Q-Com"],
   [/swiggy|instamart|scootsy/i, "Swiggy Instamart", "Q-Com"],
-  [/innovative|big ?basket/i, "Innovative Retail", "E-Com"],
+  [/big ?basket/i, "Big Basket B2B", "E-Com"],
+  [/innovative/i, "Innovative Retail", "E-Com"],
   [/brain ?bees|first ?cry/i, "First Cry", "E-Com"],
   [/1 ?mg/i, "1mg", "E-Com"],
   [/city ?mall|cmunity/i, "Citymall", "E-Com"],
@@ -174,7 +178,8 @@ export function readWorkbook(XLSX, bytes, fileName = "") {
       fixed("Qty Supplied is empty or not a number, counted as 0");
     }
     const rawReason = text(get(r, "reason"));
-    let reason = REASONS[key(rawReason)];
+    // Remarks is the finer list. Where it holds a one-off text such as "Fire issue", Final Remarks says which reason it belongs to.
+    let reason = REASONS[key(rawReason)] ?? REASONS[key(get(r, "final_reason"))];
     if (!reason && rawReason) {
       if (!reasonNames.has(key(rawReason))) reasonNames.set(key(rawReason), rawReason);
       reason = reasonNames.get(key(rawReason));
@@ -184,18 +189,10 @@ export function readWorkbook(XLSX, bytes, fileName = "") {
       fixed(`Remarks is empty, counted as "${reason}"`);
     }
 
-    if (article_number && po_number !== "No PO number") {
-      const id = `${customer}|${po_number}|${article_number}`;
-      const copy = [key(get(r, "po_line")), po_qty, supplied_qty, reason].join("|");
-      const earlier = seen.get(id);
-      if (!earlier) seen.set(id, [{ row, copy }]);
-      else {
-        const same = earlier.find((e) => e.copy === copy);
-        if (same) return skipped(`Left out: exact copy of row ${same.row} (PO ${po_number}, article ${article_number}, ${po_qty} units)`);
-        fixed(`PO ${po_number} also has article ${article_number} in row ${earlier[0].row} with different details, both counted`);
-        earlier.push({ row, copy });
-      }
-    }
+    // Copies are counted, because the workbook's own totals count them too.
+    const copy = [customer, po_number, article_number, pcode, sku, key(get(r, "po_line")), po_qty, supplied_qty, reason].join("|");
+    if (seen.has(copy)) fixed(`Same as row ${seen.get(copy)} (PO ${po_number}, ${po_qty} units). Counted, as in Excel. Delete it there if it is a mistake`);
+    else seen.set(copy, row);
 
     const appointment_date = isoDate(get(r, "appointment_date"));
     if (appointment_date) months[appointment_date.slice(0, 7)] = (months[appointment_date.slice(0, 7)] ?? 0) + 1;
