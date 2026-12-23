@@ -1,15 +1,15 @@
-import { SUPABASE_URL, SUPABASE_KEY, TV_SECONDS, TARGET, WATCH } from "./config.js?v=dev";
-import * as fig from "./figures.js?v=dev";
-import { matchCustomer, pack } from "./workbook.js?v=dev";
+import { SUPABASE_URL, SUPABASE_KEY, TV_SECONDS, TARGET, WATCH } from "./config.js";
+import * as fig from "./figures.js";
+import { matchCustomer, pack } from "./workbook.js";
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const app = document.getElementById("app");
 
-// Browsers keep the site's files for 10 minutes. publish.sh stamps every file address with a version,
+// Browsers keep the site's files for 10 minutes. publish.sh puts each version in its own folder,
 // and this moves an open page to the newest one.
-const VERSION = new URL(import.meta.url).searchParams.get("v");
+const VERSION = /\/v-([0-9a-f]+)\//.exec(import.meta.url)?.[1];
 async function useNewestVersion() {
-  if (VERSION === "dev") return;
+  if (!VERSION) return; // running from source
   try {
     const { version } = await (await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" })).json();
     if (version !== VERSION && new URLSearchParams(location.search).get("v") !== version) {
@@ -292,7 +292,7 @@ function noteList(notes) {
 
 function readInBackground(file) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker("js/reader.js?v=dev");
+    const worker = new Worker(new URL("./reader.js", import.meta.url));
     const done = (act, value) => { worker.terminate(); act(value); };
     worker.onmessage = ({ data }) => (data.error ? done(reject, new Error(data.error)) : done(resolve, data.book));
     worker.onerror = () => done(reject, new Error("This file could not be read."));

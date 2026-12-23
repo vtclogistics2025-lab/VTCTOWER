@@ -1,5 +1,5 @@
 // The arithmetic behind the pages. SAMBC % and CFR % are both units supplied / PO units on closed PO lines.
-import { TARGET, WATCH } from "./config.js?v=dev";
+import { TARGET, WATCH } from "./config.js";
 
 export const percent = (t) => (t && t.po ? (t.supplied / t.po) * 100 : null);
 export const status = (p) =>

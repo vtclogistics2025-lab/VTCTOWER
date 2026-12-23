@@ -1,6 +1,6 @@
 // Runs in the background so a 25,000-row file doesn't freeze the page.
 importScripts("../vendor/xlsx-0.20.3.min.js");
-const ready = import("./workbook.js?v=dev");
+const ready = import("./workbook.js");
 
 self.onmessage = async ({ data: file }) => {
   try {

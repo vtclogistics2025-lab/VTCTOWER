@@ -35,4 +35,4 @@ There is no build step. To run it locally: `python3 -m http.server`.
 
 ## Publishing
 
-GitHub Pages serves the `gh-pages` branch. Commit to `main`, then run `./publish.sh`. It stamps every file address with the commit, so browsers load the new version by themselves.
+GitHub Pages serves the `gh-pages` branch. Commit to `main`, then run `./publish.sh`. It puts the files in a folder named after the commit, so browsers load the new version by themselves, and keeps the previous folder for pages that are still open.
