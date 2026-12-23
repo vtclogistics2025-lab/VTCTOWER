@@ -1,5 +1,6 @@
-import { SUPABASE_URL, SUPABASE_KEY, TV_SECONDS, TARGET, WATCH } from "./config.js";
+import { SUPABASE_URL, SUPABASE_KEY, TARGET, WATCH } from "./config.js";
 import * as fig from "./figures.js";
+import * as tv from "./tv.js";
 import { matchCustomer, pack } from "./workbook.js";
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -40,13 +41,13 @@ let facts = []; // the three months on screen
 let factsByMonth = new Map();
 let openPos = [];
 let uploads = [];
-let tvTimer = null;
 
 // ---------- small helpers ----------
 
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const num = (n) => Number(n).toLocaleString("en-IN");
+// 1384162 -> 13,84,162. Written out, because older browsers don't group digits the Indian way.
+const num = (n) => String(Math.round(n)).replace(/(\d)(?=(\d\d)+\d$)/g, "$1,");
 const pct = (p) => (p == null ? '<span class="none">–</span>' : `${p.toFixed(1)}%`);
 const monthName = (m) => {
   const d = new Date(`${m}-01T00:00:00Z`);
@@ -395,7 +396,7 @@ async function uploadPage() {
 
 const CHANNELS = ["MR", "Q-Com", "E-Com"];
 const channelOptions = (now) => CHANNELS.map((c) => `<option ${c === now ? "selected" : ""}>${c}</option>`).join("");
-const stamp = (t) => new Date(t).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" });
+const stamp = (t) => fig.indiaTime(t, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 function noteList(notes) {
   const out = notes.filter((n) => n.skipped).length;
   const kept = notes.length - out;
@@ -642,13 +643,13 @@ async function render() {
   document.title = `${page.nav} · VTC Control Tower`;
   app.innerHTML = `
     <header class="top"><div><h1>${esc(page.title)}</h1><div class="sub">VTC CONTROL TOWER</div></div>
-      ${upload ? `<div><span class="live">● LIVE OPERATION STATUS | ${monthName(params.month).toUpperCase()}</span><div class="sub">Updated ${new Date(upload.uploaded_at).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" })}</div></div>` : ""}</header>
+      ${upload ? `<div><span class="live">● LIVE OPERATION STATUS | ${monthName(params.month).toUpperCase()}</span><div class="sub">Updated ${fig.indiaTime(upload.uploaded_at, { day: "2-digit", month: "2-digit", year: "numeric" })}</div></div>` : ""}</header>
     <nav aria-label="Pages">${Object.entries(tabs).map(([k, p]) => `<a href="${link(k, k in PAGES ? { month: params.month } : {})}" ${k === name ? 'aria-current="page"' : ""}>${p.nav}</a>`).join("")}<span class="gap"></span><button class="quiet" id="tv">TV mode</button><button class="quiet" id="signout">Sign out</button></nav>
     ${isData && params.month ? ticker(params.month) : ""}
     <main>${body}</main>
     ${upload ? `<footer>SAMBC % and CFR % are units supplied ÷ PO units, without open POs. Source: ${esc(upload.file_name)}.</footer>` : ""}`;
 
-  document.getElementById("tv").addEventListener("click", startTv);
+  document.getElementById("tv").addEventListener("click", () => tv.start(name));
   document.getElementById("signout").addEventListener("click", () => db.auth.signOut());
   for (const select of app.querySelectorAll("select[data-param]")) {
     select.addEventListener("change", () => {
@@ -663,6 +664,7 @@ async function render() {
   }
   if (name === "upload") wireUpload();
   if (name === "team") wireTeam();
+  tv.layout();
 }
 
 function showError(e) {
@@ -671,36 +673,16 @@ function showError(e) {
   document.getElementById("retry").addEventListener("click", start);
 }
 
-// TV mode turns the pages by itself, scrolls long lists and reloads the figures on each round.
-function startTv() {
-  document.body.classList.add("tv");
-  document.documentElement.requestFullscreen?.().catch(() => {});
-  const order = ["channels", "months", "report", "accounts", "categories", "reasons", "open"];
-  let i = Math.max(0, order.indexOf(route().name));
-  let ticks = 0;
-  const go = () => { location.hash = link(order[i]); };
-  go();
-  tvTimer = setInterval(async () => {
-    ticks++;
-    const list = app.querySelector(".scroll");
-    if (list && ticks > 4) list.scrollTop += (list.scrollHeight - list.clientHeight) / (TV_SECONDS - 7);
-    if (ticks < TV_SECONDS) return;
-    ticks = 0;
-    i = (i + 1) % order.length;
-    if (i === 0) await useNewestVersion();
-    if (i === 0) await loadData().catch(console.error); // keep showing the last figures if the network drops
-    go();
-  }, 1000);
-}
-function stopTv() {
-  if (!tvTimer) return;
-  clearInterval(tvTimer);
-  tvTimer = null;
-  document.body.classList.remove("tv");
-  if (document.fullscreenElement) document.exitFullscreen();
-}
-document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) stopTv(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopTv(); });
+tv.setup({
+  show(name, params) {
+    history.replaceState(null, "", link(name, params));
+    return render();
+  },
+  async refresh() {
+    await useNewestVersion();
+    await loadData().catch(console.error); // keep showing the last figures if the network drops
+  },
+});
 
 function signInPage(setup = location.hash === "#/setup") {
   document.title = "Sign in · VTC Control Tower";
@@ -757,8 +739,10 @@ async function loadData() {
 }
 
 async function start() {
+  window.loadStep = "checking the sign-in"; // shown by index.html if loading stops here
   const { data: { session } } = await db.auth.getSession();
   if (!session) return signInPage();
+  window.loadStep = "loading the figures";
   try {
     const { data, error } = await db.from("members").select("role").eq("user_id", session.user.id).maybeSingle();
     if (error) throw error;
@@ -770,6 +754,7 @@ async function start() {
     role = data.role;
     await loadData();
     await render();
+    if (tv.wanted()) tv.start(route().name);
   } catch (e) {
     showError(e);
   }
@@ -782,8 +767,8 @@ window.addEventListener("hashchange", async () => {
 });
 db.auth.onAuthStateChange((event) => {
   // Supabase asks that its own calls are not made inside this callback.
-  if (event === "SIGNED_OUT") { role = null; facts = []; uploads = []; forgetFigures(); stopTv(); setTimeout(signInPage, 0, false); }
+  if (event === "SIGNED_OUT") { role = null; facts = []; uploads = []; forgetFigures(); tv.stop(); setTimeout(signInPage, 0, false); }
   if (event === "SIGNED_IN" && !role) setTimeout(start, 0);
 });
 useNewestVersion();
-start();
+start().catch(showError);

@@ -25,13 +25,14 @@ The loss reason comes from `Remarks`; one-off texts there fall back to `Final Re
 
 | Path | What it is |
 |---|---|
-| `js/app.js` | Pages, sign-in, upload, TV mode |
+| `js/app.js` | Pages, sign-in, upload |
+| `js/tv.js` | TV mode. `/tv` opens it directly |
 | `js/figures.js` | The arithmetic |
 | `js/workbook.js` | Reads the Excel files (`js/reader.js` runs it in the background) |
 | `supabase/migrations/` | Tables, access rules and read functions |
 | `supabase/functions/team/` | Creates and removes sign-ins |
 
-There is no build step. To run it locally: `python3 -m http.server`.
+To run it locally: `python3 -m http.server`. No build is needed for that. Publishing runs `build/build.js`, which converts the scripts and styles for the old browsers built into TVs (from Chrome 47).
 
 ## Publishing
 

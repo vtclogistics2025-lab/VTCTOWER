@@ -89,3 +89,7 @@ export const trend = (pct) => {
 export function hoursLeft(expiry, now = new Date()) {
   return expiry ? (new Date(`${expiry}T23:59:59+05:30`) - now) / 3600000 : null;
 }
+
+// Indian time as text. Older browsers don't know the Asia/Kolkata zone, so the 5:30 hours are added here.
+export const indiaTime = (when, options) =>
+  new Date(new Date(when).getTime() + 5.5 * 3600000).toLocaleString("en-GB", { ...options, timeZone: "UTC" });

@@ -10,6 +10,24 @@
 </head>
 <body>
 <div id="app"><p class="loading">Loading…</p></div>
+<script>
+// Says what went wrong instead of "Loading…" for ever. Written so that any browser can run it.
+(function () {
+  var error = "";
+  function tell() {
+    var p = document.querySelector(".loading");
+    if (!p) return;
+    p.innerHTML = "<strong>The panel did not open.</strong><br><br><button onclick=\"location.reload()\">Try again</button><br><br><small></small>";
+    p.querySelector("small").textContent = (error || "No answer yet. Please check the internet connection.") +
+      " | Step: " + (window.loadStep || "reading the page") + " | " + navigator.userAgent;
+  }
+  window.onerror = function (message, file, line, column) {
+    error = message + " (" + String(file).split("/").pop() + ":" + line + ":" + column + ")";
+    tell();
+  };
+  setTimeout(tell, 25000);
+})();
+</script>
 <script src="vendor/supabase-2.121.0.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>

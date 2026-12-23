@@ -77,9 +77,58 @@ details ul { margin-top: .5rem; font-size: .9rem; max-height: 40vh; overflow-y: 
 .message { color: var(--bad); margin: 0; }
 .message.ok { color: var(--good); }
 
-html:has(body.tv) { font-size: 21px; }
-body.tv { font-size: 1rem; }
-body.tv nav, body.tv .filters, body.tv footer { display: none; }
-body.tv .scroll { max-height: 56vh; overflow-y: auto; scrollbar-width: none; }
-body.tv thead th { position: sticky; top: 0; }
+/* TV mode (js/tv.js, which sets the base size from the screen). */
+.tv body { font-size: 1rem; line-height: 1.35; overflow: hidden; cursor: none; }
+.tv.awake body { cursor: auto; }
+.tv #app { height: 100vh; padding-bottom: 2.9rem; display: flex; flex-direction: column; }
+.tv nav, .tv .filters, .tv footer, .tv [hidden] { display: none; }
+.tv header.top { padding: .8rem 2rem; }
+.tv header.top > div + div { text-align: right; }
+.tv h1 { font-size: 1.9rem; line-height: 1.2; }
+.tv h2 { font-size: 1.15rem; }
+.tv .sub { font-size: .9rem; }
+.tv .live { font-size: 1.05rem; }
+.tv .ticker { font-size: 1.05rem; padding: .4rem 2rem; }
+.tv main { flex: 1; min-height: 0; padding: 1rem 2rem; display: flex; flex-direction: column; gap: .9rem; pointer-events: none; }
+.tv .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tv .kpi { padding: .6rem 1.1rem; }
+.tv .kpi .label { font-size: .95rem; }
+.tv .kpi .value { font-size: 2.5rem; line-height: 1.15; }
+.tv .kpi .note { font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv .card { padding: .8rem 1.1rem; }
+.tv .card > .row { margin-bottom: .6rem; }
+.tv .summary { font-size: 1.2rem; }
+.tv .card:not(.slide) table { font-size: 1.2rem; }
+.tv .card:not(.slide) th, .tv .card:not(.slide) td { font-size: 1em; padding: .27em .6em; }
+.tv .slide { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tv .slide .scroll { flex: 1; min-height: 0; overflow: hidden; }
+.tv .slide > p { margin: .5rem 0 0; }
+.tv .slide th, .tv .slide td { font-size: 1em; padding: .27em .6em; }
+.tv .slide th { font-size: .88em; }
+.tv .slide td { font-weight: 500; }
+.tv .slide td a { text-decoration: none; }
+.tv .slide tbody tr:nth-child(even):not(.total) td { background: #183260; }
+.tv .tag { font-size: .85em; }
+.tv .bar { height: .55em; }
+.tv .tight th:nth-child(n + 11), .tv .tight td:nth-child(n + 11) { display: none; }
+.tvbar { position: fixed; left: 0; right: 0; bottom: 0; height: 2.9rem; padding: 0 2rem; display: flex; align-items: center; gap: 1.5rem; background: var(--bar); color: var(--muted); font-size: 1rem; }
+.tvbar i { position: absolute; left: 0; top: 0; height: 3px; width: 100%; background: var(--orange); transform-origin: left; }
+.tvbar .keys { display: flex; gap: 1.5rem; flex: 1; }
+.tvbar b { font-weight: 600; }
+.tvbar time { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tvbar button { visibility: hidden; padding: .25rem .8rem; }
+.awake .tvbar button { visibility: visible; }
+@keyframes tvtime { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+/* Browsers without gap in flex rows (before 2020) or without grid (before 2017). */
+.nogap nav > * + *, .nogap .filters > * + *, .nogap .filters select, .nogap .file .row > * + * { margin-left: .5rem; }
+.nogap .card > .row > .filters { margin: .3rem 0; }
+.nogap .tvbar > * + *, .nogap .keys > * + * { margin-left: 1.5rem; }
+.nogap.tv main > * + * { margin-top: .9rem; }
+@supports not (display: grid) {
+  main > * + *, form.stack > * + *, .signin > * + * { margin-top: 1rem; }
+  .kpis { display: flex; }
+  .kpi { flex: 1; }
+  .kpi + .kpi { margin-left: 1rem; }
+  form.stack input { display: block; width: 100%; }
+}
 @media (max-width: 600px) { th, td { padding: .5rem; } }
