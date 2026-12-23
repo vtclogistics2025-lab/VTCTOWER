@@ -76,8 +76,9 @@ const text = (v) => {
   const s = String(v ?? "").replace(/[\u0000-\u001f\s]+/g, " ").trim();
   return s === "0" || s.startsWith("#") ? "" : s;
 };
-// "Skin care" and "Skin Care" are the same category in the workbook.
-const label = (v) => (key(v) === "skin care" ? "Skin Care" : text(v));
+// The workbook writes these categories in two ways ("Skin care", "Skin Care").
+const CATEGORIES = { "skin care": "Skin Care", "oral care": "Oral Care" };
+const label = (v) => CATEGORIES[key(v)] ?? text(v);
 
 // Returns null for anything that isn't a real date between 2000 and 2099, because the database would refuse it.
 function isoDate(v) {

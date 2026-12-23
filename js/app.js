@@ -22,6 +22,8 @@ async function useNewestVersion() {
 
 const PAGES = {
   channels: { title: "Channel wise MR & E-com SAMBC %", nav: "Channels", draw: channelsPage },
+  months: { title: "All months side by side", nav: "All months", draw: monthsPage },
+  report: { title: "Month report", nav: "Month report", draw: reportPage },
   accounts: { title: "Account wise SAMBC %", nav: "Accounts", draw: accountsPage },
   categories: { title: "Category wise fill rate (CFR %)", nav: "Categories", draw: categoriesPage },
   skus: { title: "SKU list & P&G allocation", nav: "SKUs", draw: skusPage },
@@ -175,6 +177,117 @@ function categoriesPage({ month, category, customer }) {
       <div class="row"><h2>Most units short first</h2><div class="filters">${picker("Category", "category", distinct(facts, "category"), category)}${picker("Account", "customer", distinct(facts, "customer"), customer)}${monthPicker(month)}</div></div>
       <div class="scroll"><table><thead><tr><th>Brand (7 UP)</th><th>Category</th>${monthHeads(months)}<th class="n">Trend</th><th>Status</th><th class="n">Units short</th><th></th></tr></thead><tbody>
         ${rows.map((r) => row(link("skus", { month, category: r.category, brand: r.brand, customer }), r.brand, `<td>${esc(r.category)}</td>${pctCells(r.pct)}<td class="n">${trendCell(fig.trend(r.pct))}</td><td>${statusCell(r.pct[2])}</td><td class="n">${num(r.short)}</td><td class="barcell"><div class="bar" style="width:${(Math.max(0, r.short) / most) * 100}%"></div></td>`)).join("") || emptyRow(9, "No sub-brands for this filter.")}
+      </tbody></table></div>
+    </div>`;
+}
+
+const choice = (label, param, options, value) =>
+  `<label>${esc(label)} <select data-param="${param}">${Object.entries(options)
+    .map(([k, text]) => `<option value="${k}" ${k === value ? "selected" : ""}>${esc(text)}</option>`)
+    .join("")}</select></label>`;
+const ROWS = { channel: "Channels", customer: "Accounts", category: "Categories", brand: "Brands", reason: "Loss reasons" };
+const rupees = (n) => num(Math.round(n));
+
+function monthsPage({ rows, measure, channel, customer, category }) {
+  const field = ROWS[rows] ? rows : "customer";
+  const reasons = field === "reason";
+  // A percentage of one reason's own lines would mean nothing, so reasons show amounts, or points lost.
+  const wanted = fig.MEASURES[measure] ? measure : "sambc";
+  const months = monthsLoaded();
+  const scope = fig.matching(facts, { channel, customer, category });
+  const byMonth = fig.groups(scope, "month");
+  const lossPoints = reasons && fig.MEASURES[wanted].percent;
+  const m = lossPoints ? { label: "SAMBC points lost", points: true } : fig.MEASURES[wanted];
+  const cell = (facts, month) => {
+    if (!byMonth.has(month)) return null;
+    if (lossPoints) {
+      const t = fig.total(facts);
+      return (short(t) / fig.total(byMonth.get(month)).po) * 100;
+    }
+    return facts.length ? m.of(facts) : null;
+  };
+  const list = [...fig.groups(scope, field)].map(([name, facts]) => {
+    const own = fig.groups(facts, "month");
+    return { name, values: months.map((x) => cell(own.get(x) ?? [], x)) };
+  }).filter((x) => !reasons || x.values.some((v) => Math.abs(v ?? 0) > 0.0001));
+  const last = (x) => x.values.at(-1) ?? (m.percent ? 999 : -1);
+  list.sort((a, b) => (m.percent ? last(a) - last(b) : last(b) - last(a)) || a.name.localeCompare(b.name));
+  const all = months.map((x) => cell(byMonth.get(x) ?? [], x));
+  const show = (v) => (v == null ? pct(null) : m.percent ? `<span class="${fig.status(v)}">${v.toFixed(1)}%</span>` : m.points ? v.toFixed(2) : rupees(v));
+  const change = (v) => {
+    const t = fig.trend(v);
+    if (m.percent || m.points) return trendCell(t, m.points);
+    return t == null || !v.at(-2) ? pct(null) : `${t > 0 ? "+" : ""}${((t / v.at(-2)) * 100).toFixed(0)}%`;
+  };
+  const overview = months.map((x) => {
+    const facts = byMonth.get(x) ?? [];
+    const t = fig.total(facts);
+    return `<tr><td><a href="${link("report", { month: x })}">${monthName(x)}</a></td><td class="n">${num(t.po)}</td><td class="n">${num(t.supplied)}</td><td class="n">${num(short(t))}</td><td class="n ${fig.status(fig.percent(t)) ?? ""}">${pct(fig.percent(t))}</td><td class="n">${rupees(t.po_value)}</td><td class="n">${rupees(t.supply_value)}</td><td class="n">${pct(fig.valuePercent(t))}</td><td class="n">${pct(fig.percent(fig.total(fig.recon(facts))))}</td></tr>`;
+  }).join("");
+  const filters = `${picker("Channel", "channel", distinct(facts, "channel"), channel)}${picker("Account", "customer", distinct(fig.matching(facts, { channel }), "customer"), customer)}${picker("Category", "category", distinct(facts, "category"), category)}`;
+  return `
+    <div class="card">
+      <div class="row"><h2>Every month</h2><div class="filters">${filters}</div></div>
+      <div class="scroll"><table><thead><tr><th>Month</th><th class="n">PO units</th><th class="n">Supplied</th><th class="n">Short</th><th class="n">SAMBC %</th><th class="n">PO value ₹</th><th class="n">Supply value ₹</th><th class="n">Value %</th><th class="n">With Recon %</th></tr></thead><tbody>${overview}</tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="row"><h2>${ROWS[field]} · ${esc(m.label)}</h2><div class="filters">${choice("Show", "rows", ROWS, field)}${choice("Figure", "measure", Object.fromEntries(Object.entries(fig.MEASURES).map(([k, x]) => [k, reasons && k === "sambc" ? "SAMBC points lost" : x.label]).filter(([k]) => !reasons || k === "sambc" || !fig.MEASURES[k].percent)), wanted)}</div></div>
+      <div class="scroll"><table><thead><tr><th>${ROWS[field]}</th>${monthHeads(months)}<th class="n">Change</th></tr></thead><tbody>
+        ${list.map((x) => `<tr><td>${esc(reasons && x.name === "Supply Done" ? "Short on supplied lines" : x.name)}</td>${x.values.map((v) => `<td class="n">${show(v)}</td>`).join("")}<td class="n">${change(x.values)}</td></tr>`).join("")}
+        <tr class="total"><td>Total</td>${all.map((v) => `<td class="n">${show(v)}</td>`).join("")}<td class="n">${change(all)}</td></tr>
+      </tbody></table></div>
+      <p class="sub">Change compares the last two months uploaded.</p>
+    </div>`;
+}
+
+async function reportPage({ month, channel, unit }) {
+  const { data: weeks, error } = await db.rpc("month_weeks", { p_month: `${month}-01` });
+  if (error) throw error;
+  const scope = fig.matching(facts, { month, channel });
+  const customers = [...fig.groups(scope, "customer")].sort((a, b) => a[0].localeCompare(b[0]));
+  const summaryRow = (name, f, cls = "") => {
+    const t = fig.total(f);
+    const p = fig.percent(t);
+    return `<tr class="${cls}"><td>${esc(name)}</td><td class="n">${num(t.po)}</td><td class="n">${num(t.supplied)}</td><td class="n">${num(short(t))}</td><td class="n ${fig.status(p) ?? ""}">${pct(p)}</td><td class="n">${rupees(t.po_value)}</td><td class="n">${rupees(t.supply_value)}</td><td class="n">${pct(fig.valuePercent(t))}</td><td class="n">${pct(fig.percent(fig.total(fig.recon(f))))}</td></tr>`;
+  };
+
+  const lost = (f) => short(fig.total(f));
+  const reasons = [...fig.groups(scope, "reason")].map(([name, f]) => [name, lost(f)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  const asPercent = unit !== "units";
+  const reasonRow = (name, f, cls = "") => {
+    const po = fig.total(f).po;
+    const by = fig.groups(f, "reason");
+    const cell = (n) => (n ? (asPercent ? `${((n / po) * 100).toFixed(1)}%` : num(n)) : '<span class="none">–</span>');
+    return `<tr class="${cls}"><td>${esc(name)}</td><td class="n"><strong>${cell(lost(f))}</strong></td>${reasons.map((x) => `<td class="n">${cell(lost(by.get(x) ?? []))}</td>`).join("")}</tr>`;
+  };
+
+  const inScope = fig.matching(weeks, { channel });
+  const lastDay = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
+  const heads = { 1: "1–7", 2: "8–14", 3: "15–21", 4: `22–${lastDay}`, 0: "No date" };
+  const shown = [1, 2, 3, 4, 0].filter((w) => inScope.some((x) => x.week === w));
+  const weekRow = (name, f, cls = "") => `<tr class="${cls}"><td>${esc(name)}</td>${shown.map((w) => {
+    const p = fig.percent(fig.total(f.filter((x) => x.week === w)));
+    return `<td class="n ${fig.status(p) ?? ""}">${pct(p)}</td>`;
+  }).join("")}</tr>`;
+  const none = (cols) => emptyRow(cols, "No closed PO lines for this filter.");
+  return `
+    <div class="card">
+      <div class="row"><h2>Account summary · ${monthName(month)}</h2><div class="filters">${picker("Channel", "channel", distinct(facts, "channel"), channel)}${monthPicker(month)}</div></div>
+      <div class="scroll"><table><thead><tr><th>Customer</th><th class="n">PO units</th><th class="n">Supplied</th><th class="n">Short</th><th class="n">SAMBC %</th><th class="n">PO value ₹</th><th class="n">Supply value ₹</th><th class="n">Value %</th><th class="n">With Recon %</th></tr></thead><tbody>
+        ${customers.map(([name, f]) => summaryRow(name, f)).join("") || none(9)}${summaryRow("Grand total", scope, "total")}
+      </tbody></table></div>
+      <p class="sub">With Recon % counts only Supply Done, Out of Stock and Forecasting Issue lines, as in the workbook's summary sheet.</p>
+    </div>
+    <div class="card">
+      <div class="row"><h2>Loss reasons by account</h2><div class="filters">${choice("Show", "unit", { percent: "% of PO units", units: "Units short" }, asPercent ? "percent" : "units")}</div></div>
+      <div class="scroll"><table class="tight"><thead><tr><th>Customer</th><th class="n">Total</th>${reasons.map((x) => `<th class="n wrap">${esc(x === "Supply Done" ? "Short on supplied lines" : x)}</th>`).join("")}</tr></thead><tbody>
+        ${customers.map(([name, f]) => reasonRow(name, f)).join("")}${reasonRow("Grand total", scope, "total")}
+      </tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="row"><h2>SAMBC % by week of appointment</h2></div>
+      <div class="scroll"><table><thead><tr><th>Customer</th>${shown.map((w) => `<th class="n">${heads[w]}</th>`).join("")}</tr></thead><tbody>
+        ${[...fig.groups(inScope, "customer")].sort((a, b) => a[0].localeCompare(b[0])).map(([name, f]) => weekRow(name, f)).join("")}${weekRow("Grand total", inScope, "total")}
       </tbody></table></div>
     </div>`;
 }
@@ -505,7 +618,7 @@ async function render() {
   if (isData && loaded.length) {
     if (!loaded.includes(params.month)) params.month = loaded.at(-1);
     try {
-      const months = fig.threeMonths(params.month).filter((m) => loaded.includes(m));
+      const months = name === "months" ? loaded : fig.threeMonths(params.month).filter((m) => loaded.includes(m));
       const [now] = await Promise.all([openPosOf(params.month), ...months.map(factsOf)]);
       if (mine !== drawing) return;
       openPos = now;
@@ -541,6 +654,7 @@ async function render() {
     select.addEventListener("change", () => {
       const next = { ...params, [select.dataset.param]: select.value };
       if (select.dataset.param === "category") delete next.brand;
+      if (select.dataset.param === "channel" && name === "months") delete next.customer;
       location.hash = link(name, next);
     });
   }
@@ -561,7 +675,7 @@ function showError(e) {
 function startTv() {
   document.body.classList.add("tv");
   document.documentElement.requestFullscreen?.().catch(() => {});
-  const order = ["channels", "accounts", "categories", "reasons", "open"];
+  const order = ["channels", "months", "report", "accounts", "categories", "reasons", "open"];
   let i = Math.max(0, order.indexOf(route().name));
   let ticks = 0;
   const go = () => { location.hash = link(order[i]); };

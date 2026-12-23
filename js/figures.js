@@ -15,8 +15,36 @@ export const threeMonths = (month) => [-2, -1, 0].map((n) => shiftMonth(month, n
 export function matching(facts, filters) {
   return facts.filter((f) => Object.entries(filters).every(([k, v]) => !v || f[k] === v));
 }
+const FIELDS = ["po", "supplied", "po_value", "supply_value"];
 export function total(facts) {
-  return facts.reduce((t, f) => ({ po: t.po + f.po, supplied: t.supplied + f.supplied }), { po: 0, supplied: 0 });
+  const t = Object.fromEntries(FIELDS.map((k) => [k, 0]));
+  for (const f of facts) for (const k of FIELDS) t[k] += Number(f[k] ?? 0);
+  return t;
+}
+export const valuePercent = (t) => (t.po_value ? (t.supply_value / t.po_value) * 100 : null);
+
+// "With Recon" in the workbook's summary counts only lines whose loss is stock or forecast, plus supplied lines.
+const RECON_REASONS = ["Supply Done", "Out of Stock at P&G", "Forecasting Issue"];
+export const recon = (facts) => facts.filter((f) => RECON_REASONS.includes(f.reason));
+
+// What the All months page can show for a set of facts.
+export const MEASURES = {
+  sambc: { label: "SAMBC % (units)", percent: true, of: (facts) => percent(total(facts)) },
+  value: { label: "SAMBC % (value)", percent: true, of: (facts) => valuePercent(total(facts)) },
+  recon: { label: "With Recon %", percent: true, of: (facts) => percent(total(recon(facts))) },
+  po: { label: "PO units", of: (facts) => total(facts).po },
+  supplied: { label: "Units supplied", of: (facts) => total(facts).supplied },
+  short: { label: "Units short", of: (facts) => { const t = total(facts); return t.po - t.supplied; } },
+  po_value: { label: "PO value ₹", of: (facts) => total(facts).po_value },
+  loss_value: { label: "Value lost ₹", of: (facts) => { const t = total(facts); return t.po_value - t.supply_value; } },
+};
+export function groups(facts, field) {
+  const out = new Map();
+  for (const f of facts) {
+    if (!out.has(f[field])) out.set(f[field], []);
+    out.get(f[field]).push(f);
+  }
+  return out;
 }
 
 // One row per distinct value of `by`, with totals for each month shown.
