@@ -1,0 +1,2 @@
+[functions.team]
+verify_jwt = false
