@@ -7,8 +7,10 @@ MR and e-com fill rate panel: a static site on GitHub Pages, with Supabase for s
 ## Monthly use
 
 1. Sign in as an admin and open **Upload**.
-2. Choose the monthly workbook. The panel reads the `PO` sheet and shows the totals before anything is saved.
-3. Check the month and save. Uploading a month again replaces its figures; the upload record keeps every upload's totals.
+2. Choose one or more monthly workbooks. The panel reads each `PO` sheet and takes the month from the file name, or from the appointment dates.
+3. Check the totals and row notes, then save. Uploading a month again replaces it, so the running month can be uploaded as often as needed.
+
+A bad row never stops a file. Exact copies, totals and rows without a customer or quantity are left out; other gaps are filled or counted. Every such row is listed with the upload.
 
 ## How figures are worked out
 
@@ -23,7 +25,7 @@ MR and e-com fill rate panel: a static site on GitHub Pages, with Supabase for s
 |---|---|
 | `js/app.js` | Pages, sign-in, upload, TV mode |
 | `js/figures.js` | The arithmetic |
-| `js/workbook.js` | Reads the Excel file |
+| `js/workbook.js` | Reads the Excel files (`js/reader.js` runs it in the background) |
 | `supabase/migrations/` | Tables, access rules and read functions |
 | `supabase/functions/team/` | Creates and removes sign-ins |
 

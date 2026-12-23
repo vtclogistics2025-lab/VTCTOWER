@@ -1,6 +1,6 @@
 import { SUPABASE_URL, SUPABASE_KEY, TV_SECONDS, TARGET, WATCH } from "./config.js";
 import * as fig from "./figures.js";
-import { readWorkbook } from "./workbook.js";
+import { matchCustomer, pack } from "./workbook.js";
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const app = document.getElementById("app");
@@ -19,7 +19,8 @@ const ADMIN_PAGES = {
 };
 
 let role = null;
-let facts = [];
+let facts = []; // the three months on screen
+let factsByMonth = new Map();
 let openPos = [];
 let uploads = [];
 let tvTimer = null;
@@ -164,7 +165,7 @@ function categoriesPage({ month, category, customer }) {
 }
 
 async function skusPage({ month, category, brand, customer }) {
-  const { data, error } = await db.rpc("sku_list", {
+  const { data, error } = await db.rpc("month_skus", {
     p_month: `${month}-01`, p_category: category ?? null, p_brand: brand ?? null, p_customer: customer ?? null,
   });
   if (error) throw error;
@@ -230,22 +231,77 @@ function openPage({ month, channel }) {
 
 // ---------- admin pages ----------
 
-function uploadPage() {
+async function uploadPage() {
+  const [customers, notes, size] = await Promise.all([
+    db.from("customers").select("name,display_name,channel").order("display_name"),
+    db.from("uploads").select("id,notes").order("uploaded_at", { ascending: false }).limit(24),
+    db.rpc("storage_used"),
+  ]);
+  for (const { error } of [customers, notes, size]) if (error) throw error;
+  const notesOf = new Map(notes.data.map((n) => [n.id, n.notes]));
+  const shown = new Map(customers.data.map((c) => [c.display_name, c.channel]));
+  const current = new Set(monthsLoaded().map((m) => uploadFor(m).id));
   return `
     <div class="card">
-      <div class="row"><h2>Upload the monthly workbook</h2></div>
-      <form class="stack" id="upload">
-        <label>Excel file with a "PO" sheet <input type="file" name="file" accept=".xlsx,.xlsb,.xlsm" required></label>
+      <div class="row"><h2>Upload monthly workbooks</h2></div>
+      <form id="upload">
+        <label class="pick">Choose one or more Excel files. Each file is one month. <input type="file" name="files" accept=".xlsx,.xlsb,.xlsm" multiple></label>
         <div id="preview"></div>
         <p class="message" role="status"></p>
       </form>
     </div>
     <div class="card">
-      <div class="row"><h2>Upload record</h2></div>
-      <div class="scroll"><table><thead><tr><th>Month</th><th>File</th><th class="n">PO lines</th><th class="n">PO units</th><th class="n">Supplied</th><th>Uploaded</th></tr></thead><tbody>
-        ${uploads.map((u) => `<tr><td>${monthName(u.month.slice(0, 7))}</td><td>${esc(u.file_name)}</td><td class="n">${num(u.line_count)}</td><td class="n">${num(u.po_units)}</td><td class="n">${num(u.supplied_units)}</td><td>${new Date(u.uploaded_at).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" })}</td></tr>`).join("") || emptyRow(6, "Nothing uploaded yet.")}
+      <div class="row"><h2>Upload record</h2><span class="sub">Database size: ${(size.data / 1048576).toFixed(0)} MB</span></div>
+      <div class="scroll"><table><thead><tr><th>Month</th><th>File</th><th class="n">PO lines</th><th class="n">PO units</th><th class="n">Supplied</th><th>Uploaded</th><th>Row notes</th></tr></thead><tbody>
+        ${uploads.slice(0, 100).map((u) => `<tr><td>${monthName(u.month.slice(0, 7))}${current.has(u.id) ? "" : ' <span class="none">replaced</span>'}</td><td>${esc(u.file_name)}</td><td class="n">${num(u.line_count)}</td><td class="n">${num(u.po_units)}</td><td class="n">${num(u.supplied_units)}</td><td>${stamp(u.uploaded_at)}</td><td>${notesOf.get(u.id)?.length ? noteList(notesOf.get(u.id)) : '<span class="none">–</span>'}</td></tr>`).join("") || emptyRow(7, "Nothing uploaded yet.")}
       </tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="row"><h2>Customers and channels</h2></div>
+      <div class="scroll"><table><thead><tr><th>Customer</th><th>Channel</th></tr></thead><tbody>
+        ${[...shown].map(([name, channel]) => `<tr><td>${esc(name)}</td><td><select data-channel="${esc(name)}" aria-label="Channel of ${esc(name)}">${channelOptions(channel)}</select></td></tr>`).join("")}
+      </tbody></table></div>
+      <p class="message" id="channel-message" role="status"></p>
     </div>`;
+}
+
+const CHANNELS = ["MR", "Q-Com", "E-Com"];
+const channelOptions = (now) => CHANNELS.map((c) => `<option ${c === now ? "selected" : ""}>${c}</option>`).join("");
+const stamp = (t) => new Date(t).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" });
+function noteList(notes) {
+  const out = notes.filter((n) => n.skipped).length;
+  const kept = notes.length - out;
+  const title = [out && `${num(out)} left out`, kept && `${num(kept)} counted with a note`].filter(Boolean).join(", ");
+  return `<details><summary>${title}</summary><ul class="summary">${notes.slice(0, 200).map((n) => `<li>Row ${n.row}: ${esc(n.text)}</li>`).join("")}</ul>${notes.length > 200 ? `<p class="sub">and ${num(notes.length - 200)} more</p>` : ""}</details>`;
+}
+
+function readInBackground(file) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("js/reader.js");
+    const done = (act, value) => { worker.terminate(); act(value); };
+    worker.onmessage = ({ data }) => (data.error ? done(reject, new Error(data.error)) : done(resolve, data.book));
+    worker.onerror = () => done(reject, new Error("This file could not be read."));
+    worker.postMessage(file);
+  });
+}
+
+// A few MB can take a while, and a stalled connection gives no error. Saving replaces the whole month
+// in one step, so sending it a second time is safe.
+async function saveMonth(item, onRetry) {
+  const body = {
+    p_month: `${item.month}-01`,
+    p_file_name: item.file.name,
+    p_notes: item.book.notes,
+    p_data: pack(item.book.lines, item.customers),
+  };
+  const stalled = (e) => /abort|timed? ?out|fetch/i.test(e?.message ?? "") && !/statement/i.test(e.message);
+  const send = (seconds) => db.rpc("save_month", body).abortSignal(AbortSignal.timeout(seconds * 1000));
+  let { error } = await send(60);
+  if (stalled(error)) {
+    onRetry();
+    ({ error } = await send(120));
+  }
+  if (error) throw new Error(stalled(error) ? "The save did not finish. Check the connection and save again." : error.message);
 }
 
 function wireUpload() {
@@ -253,85 +309,110 @@ function wireUpload() {
   const preview = document.getElementById("preview");
   const message = form.querySelector(".message");
   const say = (text, ok = false) => { message.textContent = text; message.classList.toggle("ok", ok); };
-  let parsed = null;
+  let items = [];
+  let busy = false;
 
-  form.file.addEventListener("change", async () => {
-    preview.innerHTML = "";
-    parsed = null;
-    const file = form.file.files[0];
-    if (!file) return;
-    say("Reading the file…", true);
-    try {
-      if (!window.XLSX) await loadScript("vendor/xlsx-0.20.3.min.js");
-      const book = readWorkbook(window.XLSX, await file.arrayBuffer());
-      const { data: known, error } = await db.from("customers").select("name");
-      if (error) throw error;
-      const names = new Set(known.map((c) => c.name));
-      const fresh = book.customers.filter((c) => !names.has(c));
-      parsed = { ...book, fresh, fileName: file.name };
-      say("");
-      if (book.problems.length) {
-        preview.innerHTML = `<p class="message">Fix these in Excel and choose the file again:</p><ul class="summary">${book.problems.slice(0, 15).map((p) => `<li>${esc(p)}</li>`).join("")}</ul>${book.problems.length > 15 ? `<p class="sub">and ${book.problems.length - 15} more</p>` : ""}`;
-        return;
-      }
-      const t = book.lines.reduce((a, l) => ({ po: a.po + l.po_qty, supplied: a.supplied + l.supplied_qty }), { po: 0, supplied: 0 });
-      preview.innerHTML = `
-        <p>${num(book.lines.length)} PO lines, ${num(t.po)} units ordered, ${num(t.supplied)} supplied.</p>
-        <label>Save as month <input type="month" name="month" value="${book.month ?? ""}" required></label>
-        ${fresh.map((c, i) => `<label>New customer "${esc(c)}": which channel? <select name="new${i}" required><option value="">Choose</option><option>MR</option><option>Q-Com</option><option>E-Com</option></select></label>`).join("")}
-        <p class="sub" id="replace"></p><button>Save to database</button>`;
-      const warn = () => {
-        document.getElementById("replace").textContent = monthsLoaded().includes(form.month.value)
-          ? `This replaces the figures already saved for ${monthName(form.month.value)}.` : "";
-      };
-      form.month.addEventListener("change", warn);
-      warn();
-    } catch (e) {
-      say(e.message);
+  const clash = (item) => items.some((o) => o !== item && o.book && !o.saved && o.month === item.month);
+  function itemCard(item, i) {
+    const head = `<strong>${esc(item.file.name)}</strong>`;
+    if (item.error) return `<div class="file">${head}<p class="message">${esc(item.error)}</p></div>`;
+    if (!item.book) return `<div class="file">${head}<p class="sub">Reading…</p></div>`;
+    const { lines, notes, dataMonth } = item.book;
+    const closed = lines.filter((l) => l.reason !== "Open PO");
+    const t = closed.reduce((a, l) => ({ po: a.po + l.po_qty, supplied: a.supplied + l.supplied_qty }), { po: 0, supplied: 0 });
+    const before = uploadFor(item.month || "none");
+    const fresh = [...item.customers.values()].filter((c) => !c.known);
+    return `<div class="file">
+      <div class="row">${head}<label>Month <input type="month" data-month="${i}" value="${item.month ?? ""}" ${item.saved || busy ? "disabled" : ""}></label></div>
+      <p>${num(lines.length)} PO lines. SAMBC ${pct(fig.percent(t))}: ${num(t.supplied)} of ${num(t.po)} units supplied, plus ${num(lines.length - closed.length)} open PO lines.</p>
+      ${item.saved ? '<p class="good">Saved</p>' : `
+        ${!item.month ? '<p class="message">Choose the month for this file.</p>' : clash(item) ? `<p class="message">Two files are set to ${monthName(item.month)}. Change the month of one of them.</p>` : ""}
+        ${item.month && dataMonth && dataMonth !== item.month ? `<p class="watch">Most appointment dates in this file are in ${monthName(dataMonth)}. Check the month.</p>` : ""}
+        ${before && !item.status ? `<p class="sub">Replaces ${monthName(item.month)} from ${stamp(before.uploaded_at)} (${num(before.line_count)} lines).</p>` : ""}
+        ${fresh.map((c) => `<label class="${c.unsure ? "watch" : ""}">New customer "${esc(c.name)}"${c.unsure ? ", please check the channel" : ` counted as ${esc(c.display_name)}`} <select data-item="${i}" data-customer="${esc(c.name)}">${channelOptions(c.channel)}</select></label>`).join("")}
+        ${item.status ? `<p class="${item.failed ? "message" : "sub"}">${esc(item.status)}</p>` : ""}`}
+      ${notes.length ? noteList(notes) : ""}
+    </div>`;
+  }
+  function show() {
+    const waiting = items.filter((x) => x.book && !x.saved);
+    const ok = waiting.length && waiting.every((x) => x.month && !clash(x)) && items.every((x) => x.book || x.error);
+    preview.innerHTML = items.map(itemCard).join("") +
+      (waiting.length ? `<button ${ok && !busy ? "" : "disabled"}>Save ${waiting.length === 1 ? "this month" : `${waiting.length} months`}</button>` : "");
+    for (const input of preview.querySelectorAll("[data-month]")) {
+      input.addEventListener("change", () => { items[input.dataset.month].month = input.value || null; show(); });
     }
+    for (const select of preview.querySelectorAll("[data-customer]")) {
+      select.addEventListener("change", () => {
+        for (const c of items[select.dataset.item].customers.values()) {
+          if (c.name === select.dataset.customer) Object.assign(c, { channel: select.value, unsure: false });
+        }
+      });
+    }
+  }
+
+  form.files.addEventListener("change", async () => {
+    const mine = (items = [...form.files.files].map((file) => ({ file })));
+    say("");
+    show();
+    const { data: known, error } = await db.from("customers").select("name,display_name,channel");
+    if (error) return say(error.message);
+    for (const item of mine) {
+      try {
+        item.book = await readInBackground(item.file);
+        item.month = item.book.month;
+        item.customers = new Map(item.book.customers.map((name) => [name, matchCustomer(name, known)]));
+      } catch (e) {
+        item.error = e.message;
+      }
+      if (items !== mine) return; // other files were chosen meanwhile
+      show();
+    }
+    items.sort((a, b) => (a.month ?? "").localeCompare(b.month ?? ""));
+    show();
   });
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!parsed || parsed.problems.length) return;
-    const button = form.querySelector("button");
-    const month = form.month.value;
-    button.disabled = true;
-    say("Saving…", true);
-    const body = {
-      p_month: `${month}-01`,
-      p_file_name: parsed.fileName,
-      p_customers: parsed.fresh.map((c, i) => ({ name: c, display_name: c, channel: form[`new${i}`].value })),
-      p_lines: parsed.lines,
-    };
-    // The file is about 2 MB, and a stalled connection gives no error. Saving replaces the whole month
-    // in one step, so sending it a second time is safe.
-    const stalled = (e) => /abort|timed? ?out|fetch/i.test(e?.message ?? "");
-    const save = (seconds) => db.rpc("replace_month", body).abortSignal(AbortSignal.timeout(seconds * 1000));
-    let { error } = await save(30);
-    if (stalled(error)) {
-      say("The connection stalled. Trying again…", true);
-      ({ error } = await save(60));
+    if (busy) return;
+    busy = true;
+    form.files.disabled = true;
+    say("");
+    const waiting = items.filter((x) => x.book && !x.saved);
+    for (const item of waiting) {
+      item.failed = false;
+      item.status = "Saving…";
+      show();
+      try {
+        await saveMonth(item, () => { item.status = "The connection stalled. Trying again…"; show(); });
+        item.saved = true;
+      } catch (e) {
+        item.failed = true;
+        item.status = `Not saved: ${e.message}`;
+      }
     }
-    if (error) {
-      button.disabled = false;
-      return say(stalled(error)
-        ? "The save did not finish. Check the connection and press Save again."
-        : `Not saved: ${error.message}`);
+    busy = false;
+    form.files.disabled = false;
+    show();
+    try {
+      await loadData();
+    } catch (e) {
+      return say(e.message);
     }
-    await loadData();
-    location.hash = link("channels", { month });
+    const failed = waiting.filter((x) => x.failed).length;
+    if (failed) return say(`${failed} of ${waiting.length} months were not saved. Press Save to try them again.`);
+    if (route().name === "upload") location.hash = link("channels", { month: waiting.at(-1).month });
   });
-}
 
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error("Could not load the Excel reader. Check the connection."));
-    document.head.append(s);
-  });
+  for (const select of document.querySelectorAll("[data-channel]")) {
+    select.addEventListener("change", async () => {
+      const { error } = await db.from("customers").update({ channel: select.value }).eq("display_name", select.dataset.channel);
+      const note = document.getElementById("channel-message");
+      note.classList.toggle("ok", !error);
+      note.textContent = error ? error.message : `${select.dataset.channel} is now counted in ${select.value}, in every month.`;
+      if (!error) forgetFigures();
+    });
+  }
 }
 
 async function teamPage() {
@@ -408,10 +489,14 @@ async function render() {
   const isData = name in PAGES;
   if (isData && loaded.length) {
     if (!loaded.includes(params.month)) params.month = loaded.at(-1);
-    if (openPos.month !== params.month) {
-      const { data, error } = await db.rpc("open_pos", { p_month: `${params.month}-01` });
-      if (error) return showError(error);
-      openPos = Object.assign(data, { month: params.month });
+    try {
+      const months = fig.threeMonths(params.month).filter((m) => loaded.includes(m));
+      const [now] = await Promise.all([openPosOf(params.month), ...months.map(factsOf)]);
+      if (mine !== drawing) return;
+      openPos = now;
+      facts = months.flatMap((m) => factsByMonth.get(m) ?? []);
+    } catch (e) {
+      return showError(e);
     }
   }
   let body;
@@ -516,16 +601,29 @@ function signInPage(setup = location.hash === "#/setup") {
   });
 }
 
-async function loadData() {
-  const [f, u] = await Promise.all([
-    db.rpc("fill_facts"),
-    db.from("uploads").select("*").order("uploaded_at", { ascending: false }).limit(200),
-  ]);
-  if (f.error) throw f.error;
-  if (u.error) throw u.error;
-  facts = f.data;
-  uploads = u.data;
+async function factsOf(month) {
+  if (factsByMonth.has(month)) return;
+  const { data, error } = await db.rpc("month_facts", { p_month: `${month}-01` });
+  if (error) throw error;
+  factsByMonth.set(month, data);
+}
+async function openPosOf(month) {
+  if (openPos.month === month) return openPos;
+  const { data, error } = await db.rpc("month_open_pos", { p_month: `${month}-01` });
+  if (error) throw error;
+  return Object.assign(data, { month });
+}
+function forgetFigures() {
+  factsByMonth = new Map();
   openPos = [];
+}
+async function loadData() {
+  const { data, error } = await db.from("uploads")
+    .select("id,month,file_name,line_count,po_units,supplied_units,uploaded_at")
+    .order("uploaded_at", { ascending: false }).limit(1000);
+  if (error) throw error;
+  uploads = data;
+  forgetFigures();
 }
 
 async function start() {
@@ -554,7 +652,7 @@ window.addEventListener("hashchange", async () => {
 });
 db.auth.onAuthStateChange((event) => {
   // Supabase asks that its own calls are not made inside this callback.
-  if (event === "SIGNED_OUT") { role = null; facts = []; uploads = []; openPos = []; stopTv(); setTimeout(signInPage, 0, false); }
+  if (event === "SIGNED_OUT") { role = null; facts = []; uploads = []; forgetFigures(); stopTv(); setTimeout(signInPage, 0, false); }
   if (event === "SIGNED_IN" && !role) setTimeout(start, 0);
 });
 start();
